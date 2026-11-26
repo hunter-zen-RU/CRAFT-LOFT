@@ -31,6 +31,12 @@ import {
   ArrowLeftRight,
   Clock,
   Atom,
+  Dices,
+  CloudLightning,
+  Shield,
+  Wrench,
+  Flame,
+  Info,
 } from 'lucide-react';
 import {
   ActiveResourceMultiplier,
@@ -39,12 +45,16 @@ import {
   BuildingBlockDef,
   CameraViewMode,
   CraftedTool,
+  DailyStreakState,
   DimensionConfig,
+  GlobalWeatherEventState,
+  HauntedEchoBuff,
   PlayerResources,
   ResourceHistoryPoint,
   TimeWarpState,
   VoidRiftBuff,
 } from '../types/game';
+import { formatRemainingSeconds } from '../game/globalWeather';
 import { BiomeTrackMeta } from '../game/ambientSoundscape';
 import { getEffectiveBuildingCatalog } from '../game/customRegistry';
 import { BIOME_CODEX } from '../game/discoveryJournal';
@@ -88,11 +98,25 @@ interface GameHUDProps {
   onOpenCodeStudio: () => void;
   onOpenTrade: () => void;
   onOpenSynthesizer: () => void;
+  onOpenCosmicTransmuter: () => void;
   onOpenTimeWarp: () => void;
   timeWarpState: TimeWarpState;
   voidRiftBuff: VoidRiftBuff | null;
+  hauntedEchoBuff: HauntedEchoBuff | null;
   onOpenMessages: () => void;
   onOpenControls: () => void;
+  onOpenAbout: () => void;
+  onOpenDailyStreak: () => void;
+  dailyStreakState: DailyStreakState;
+  dailyStreakClaimable: boolean;
+  dailyEssenceMultiplier: number;
+  globalWeatherEvent: GlobalWeatherEventState;
+  stormShieldActive: boolean;
+  damagedStructuresCount: number;
+  offlineStructuresCount: number;
+  onActivateStormShield: () => void;
+  onRepairAllStructures: () => void;
+  onTriggerGlobalStorm: () => void;
   playerPos: { x: number; y: number; z: number };
   headingDegrees: number;
   currentBiomeId: BiomeId;
@@ -143,11 +167,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenCodeStudio,
   onOpenTrade,
   onOpenSynthesizer,
+  onOpenCosmicTransmuter,
   onOpenTimeWarp,
   timeWarpState,
   voidRiftBuff,
+  hauntedEchoBuff,
   onOpenMessages,
   onOpenControls,
+  onOpenAbout,
+  onOpenDailyStreak,
+  dailyStreakState,
+  dailyStreakClaimable,
+  dailyEssenceMultiplier,
+  globalWeatherEvent,
+  stormShieldActive,
+  damagedStructuresCount,
+  offlineStructuresCount,
+  onActivateStormShield,
+  onRepairAllStructures,
+  onTriggerGlobalStorm,
   playerPos,
   headingDegrees,
   currentBiomeId,
@@ -244,6 +282,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     </span>
                   </>
                 )}
+                {hauntedEchoBuff && hauntedEchoBuff.expiresAt > Date.now() && (
+                  <>
+                    <span>•</span>
+                    <span
+                      title={`Echo from ${hauntedEchoBuff.sourceLoftName}`}
+                      className="text-teal-300 font-mono-num font-semibold"
+                    >
+                      Haunted {hauntedEchoBuff.multiplier}x (
+                      {Math.max(1, Math.ceil((hauntedEchoBuff.expiresAt - Date.now()) / 1000))}s)
+                    </span>
+                  </>
+                )}
                 <span>•</span>
                 <span className="text-indigo-300 flex items-center gap-1" title={currentTrack.subtitle}>
                   <Music className="w-3 h-3 text-indigo-400" />
@@ -329,6 +379,81 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           {/* Resource Trends (10-Minute Recharts Accumulation Graph) */}
           <ResourceTrendsPanel history={resourceHistory} />
+
+          {/* Synchronized Global Weather Event Status & Defense Strip */}
+          <div
+            className={`px-3 py-2 rounded-xl border shadow-lg flex items-center justify-between gap-2.5 max-w-xl ${
+              globalWeatherEvent.isActive
+                ? 'bg-purple-950/95 border-purple-400/70 text-purple-100'
+                : 'bg-slate-900/90 border-slate-700/80 text-slate-300'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CloudLightning
+                className={`w-4 h-4 shrink-0 ${
+                  globalWeatherEvent.isActive ? 'text-fuchsia-300' : 'text-sky-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold flex items-center gap-1.5 truncate">
+                  <span>{globalWeatherEvent.name}</span>
+                  {globalWeatherEvent.isActive && (
+                    <span className="text-emerald-300 font-mono-num">2x Harvest</span>
+                  )}
+                  <span className="text-slate-400 font-mono-num">
+                    ({formatRemainingSeconds(globalWeatherEvent.endsAt - Date.now())})
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {globalWeatherEvent.isActive
+                    ? damagedStructuresCount > 0
+                      ? `${damagedStructuresCount} struck (${offlineStructuresCount} offline) — Defend or Repair!`
+                      : stormShieldActive
+                      ? 'Aether Shield Active — Deflecting lightning into Essence!'
+                      : 'Lightning targeting Loft structures across all realms'
+                    : 'Next synchronized Global Aether Storm incoming'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {globalWeatherEvent.isActive ? (
+                <button
+                  onClick={onActivateStormShield}
+                  disabled={stormShieldActive}
+                  title="Deploy 25s Aether Storm Shield (Costs 10 Essence, deflects lightning into +3 Essence)"
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    stormShieldActive
+                      ? 'bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 cursor-default'
+                      : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+                  }`}
+                >
+                  <Shield className="w-3 h-3" />
+                  <span>{stormShieldActive ? 'Shielded' : 'Shield (10)'}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={onTriggerGlobalStorm}
+                  title="Summon a synchronized Global Aether Storm across all Lofts now"
+                  className="px-2.5 py-1 rounded-lg bg-purple-600/80 hover:bg-purple-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition cursor-pointer"
+                >
+                  <CloudLightning className="w-3 h-3" />
+                  <span>Summon Storm</span>
+                </button>
+              )}
+
+              {damagedStructuresCount > 0 && (
+                <button
+                  onClick={onRepairAllStructures}
+                  title="Repair all lightning-damaged structures (5 Runic Stone)"
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition cursor-pointer"
+                >
+                  <Wrench className="w-3 h-3" />
+                  <span>Repair ({damagedStructuresCount})</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Top-Center: Compact Compass & Spatial Coordinates */}
@@ -372,6 +497,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           >
             <Smile className="w-4 h-4 text-cyan-400" />
             <span className="hidden md:inline">Emotes</span>
+          </button>
+
+          {/* Daily Login Streak */}
+          <button
+            onClick={onOpenDailyStreak}
+            title="Daily Login Streak (Increasing Celestial Essence Multipliers)"
+            className={`px-2.5 py-1.5 rounded-xl bg-slate-900/90 border transition shadow flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${
+              dailyStreakClaimable
+                ? 'border-amber-400 text-amber-200 hover:bg-slate-800'
+                : 'border-amber-500/40 text-amber-200 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <Flame className="w-4 h-4 text-amber-400" />
+            <span className="font-mono-num">
+              {dailyStreakState.streakDays}d · {dailyEssenceMultiplier.toFixed(2)}x
+            </span>
           </button>
 
           {/* Daily Quests */}
@@ -454,6 +595,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <span className="hidden lg:inline">Synth</span>
           </button>
 
+          {/* Cosmic Transmuter */}
+          <button
+            onClick={onOpenCosmicTransmuter}
+            title="Cosmic Transmuter (5:1 High-Variance Rare Cycle)"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-fuchsia-500/40 text-fuchsia-200 hover:text-white hover:bg-slate-800 transition shadow flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+          >
+            <Dices className="w-4 h-4 text-fuchsia-400" />
+            <span className="hidden lg:inline">Transmute</span>
+          </button>
+
           {/* Time-Warp Artifact Forge */}
           <button
             onClick={onOpenTimeWarp}
@@ -524,9 +675,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <button
             onClick={onOpenControls}
             title="Controls & Shortcuts"
-            className="p-2 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-300 hover:text-white hover:bg-slate-800 transition shadow"
+            className="p-2 rounded-xl bg-slate-900/90 border border-slate-700/80 text-slate-300 hover:text-white hover:bg-slate-800 transition shadow cursor-pointer"
           >
             <HelpCircle className="w-4 h-4 text-slate-300" />
+          </button>
+
+          {/* About Modal */}
+          <button
+            onClick={onOpenAbout}
+            title="About CRAFT LOFT — made with curiosity at HUNRUTECH"
+            className="p-2 rounded-xl bg-slate-900/90 border border-indigo-500/40 text-indigo-200 hover:text-white hover:bg-slate-800 transition shadow cursor-pointer"
+          >
+            <Info className="w-4 h-4 text-indigo-400" />
           </button>
         </div>
       </div>
@@ -780,6 +940,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         )}
                         {tech.specialType === 'molecularSynthesizer' && (
                           <span className="text-[10px] text-teal-300">100 Common → 10 Rare</span>
+                        )}
+                        {tech.specialType === 'cosmicTransmuter' && (
+                          <span className="text-[10px] text-fuchsia-300">5:1 Random Rare Cycle</span>
                         )}
                       </button>
                     );

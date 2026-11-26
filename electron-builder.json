@@ -1,0 +1,57 @@
+{
+  "appId": "com.hunrutech.craftloft",
+  "productName": "CRAFT LOFT",
+  "copyright": "made with curiosity at HUNRUTECH",
+  "directories": {
+    "output": "release"
+  },
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "CRAFT-LOFT-${version}-win-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  },
+  "linux": {
+    "category": "Game",
+    "target": [
+      {
+        "target": "AppImage",
+        "arch": ["x64"]
+      },
+      {
+        "target": "deb",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "CRAFT-LOFT-${version}-linux-${arch}.${ext}"
+  },
+  "mac": {
+    "category": "public.app-category.simulation-games",
+    "target": [
+      {
+        "target": "dmg",
+        "arch": ["x64", "arm64"]
+      }
+    ],
+    "artifactName": "CRAFT-LOFT-${version}-mac-${arch}.${ext}"
+  }
+}

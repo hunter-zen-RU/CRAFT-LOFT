@@ -291,6 +291,54 @@ export const ACHIEVEMENT_CATALOG: AchievementDef[] = [
     unitLabel: 'Synthesis',
     rewardEssence: 45,
   },
+  {
+    id: 'echo_medium',
+    title: 'Spectral Medium',
+    description: 'Absorb a transient Dimension Echo to trigger a Haunted generation bonus.',
+    category: 'dimensions',
+    tier: 'gold',
+    badgeShape: 'nebula',
+    accentColor: '#2dd4bf',
+    targetValue: 1,
+    unitLabel: 'Echo',
+    rewardEssence: 60,
+  },
+  {
+    id: 'cosmic_gambler',
+    title: 'Cosmic Gambler',
+    description: 'Cycle 5 rare resources through a Cosmic Transmuter.',
+    category: 'crafting',
+    tier: 'cosmic',
+    badgeShape: 'orb',
+    accentColor: '#e879f9',
+    targetValue: 1,
+    unitLabel: 'Cycle',
+    rewardEssence: 65,
+  },
+  {
+    id: 'storm_defender',
+    title: 'Storm Sentinel',
+    description: 'Shield or repair structures during a Global Aether Storm.',
+    category: 'building',
+    tier: 'gold',
+    badgeShape: 'spire',
+    accentColor: '#38bdf8',
+    targetValue: 1,
+    unitLabel: 'Defense',
+    rewardEssence: 55,
+  },
+  {
+    id: 'streak_keeper',
+    title: 'Solar Devotee',
+    description: 'Claim a Daily Login Streak check-in to amplify Celestial Essence.',
+    category: 'resources',
+    tier: 'silver',
+    badgeShape: 'crown',
+    accentColor: '#fbbf24',
+    targetValue: 1,
+    unitLabel: 'Day',
+    rewardEssence: 40,
+  },
 ];
 
 export function createInitialAchievementState(
@@ -316,6 +364,10 @@ export function createInitialAchievementState(
       itemsCraftedCount: 0,
       voidRiftsClearedCount: 0,
       molecularSynthesesCount: 0,
+      echoesAbsorbedCount: 0,
+      cosmicTransmutationsCount: 0,
+      stormsDefendedCount: 0,
+      dailyStreakBest: 0,
     },
   };
 }
@@ -438,6 +490,14 @@ export function getAchievementCurrentValue(
       return stats.voidRiftsClearedCount || 0;
     case 'synth_alchemist':
       return stats.molecularSynthesesCount || 0;
+    case 'echo_medium':
+      return stats.echoesAbsorbedCount || 0;
+    case 'cosmic_gambler':
+      return stats.cosmicTransmutationsCount || 0;
+    case 'storm_defender':
+      return stats.stormsDefendedCount || 0;
+    case 'streak_keeper':
+      return stats.dailyStreakBest || 0;
     default:
       return 0;
   }

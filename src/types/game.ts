@@ -42,7 +42,8 @@ export interface BuildingBlockDef {
     | 'light'
     | 'extractor'
     | 'tradeKiosk'
-    | 'molecularSynthesizer';
+    | 'molecularSynthesizer'
+    | 'cosmicTransmuter';
   shape?: 'box' | 'pillar' | 'crystal' | 'orb' | 'pad' | 'extractor';
 }
 
@@ -222,6 +223,10 @@ export interface AchievementStats {
   itemsCraftedCount?: number;
   voidRiftsClearedCount?: number;
   molecularSynthesesCount?: number;
+  echoesAbsorbedCount?: number;
+  cosmicTransmutationsCount?: number;
+  stormsDefendedCount?: number;
+  dailyStreakBest?: number;
 }
 
 export interface AchievementProgressState {
@@ -305,13 +310,16 @@ export type CameraViewMode = 'thirdPerson' | 'firstPerson' | 'aerialOrbit';
 export interface QuickActionContext {
   screenX: number;
   screenY: number;
-  targetType: 'node' | 'structure' | 'ground' | 'voidRift';
+  targetType: 'node' | 'structure' | 'ground' | 'voidRift' | 'dimensionEcho';
   nodeType?: ResourceType;
   structureId?: string;
   structureTypeId?: string;
   structureName?: string;
   structureLevel?: number;
+  structureIntegrity?: number;
   voidRiftId?: string;
+  echoId?: string;
+  echoLoftName?: string;
   hitPoint?: { x: number; y: number; z: number };
 }
 
@@ -437,4 +445,47 @@ export interface CraftableItemDef {
 export interface VoidRiftBuff {
   multiplier: number;
   expiresAt: number;
+}
+
+export interface DimensionEchoLayout {
+  id: string;
+  sourceLoftId: string;
+  sourceLoftName: string;
+  blocks: BlueprintBlock[];
+  expiresAt: number;
+}
+
+export interface HauntedEchoBuff {
+  sourceLoftName: string;
+  multiplier: number;
+  expiresAt: number;
+}
+
+export type GlobalWeatherEventType = 'calm' | 'aetherStorm';
+
+export interface GlobalWeatherEventState {
+  id: string;
+  type: GlobalWeatherEventType;
+  name: string;
+  description: string;
+  startedAt: number;
+  endsAt: number;
+  harvestMultiplier: number;
+  isActive: boolean;
+}
+
+export interface DailyStreakTier {
+  day: number;
+  essenceMultiplier: number;
+  bonusEssence: number;
+  bonusVoidShards: number;
+  title: string;
+}
+
+export interface DailyStreakState {
+  streakDays: number;
+  bestStreak: number;
+  lastClaimDate: string | null;
+  totalCheckIns: number;
+  essenceMultiplier: number;
 }

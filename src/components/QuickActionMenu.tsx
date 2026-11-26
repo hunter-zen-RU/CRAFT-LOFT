@@ -14,6 +14,9 @@ import {
   Store,
   Atom,
   Zap,
+  Dices,
+  Ghost,
+  Wrench,
 } from 'lucide-react';
 import { QuickActionContext } from '../types/game';
 
@@ -23,6 +26,7 @@ export type QuickActionType =
   | 'dig'
   | 'pick'
   | 'upgradeStructure'
+  | 'repairStructure'
   | 'dismantleStructure'
   | 'equipMineTool'
   | 'cycleView'
@@ -30,7 +34,9 @@ export type QuickActionType =
   | 'openBlueprints'
   | 'openTradeKiosk'
   | 'openMolecularSynthesizer'
+  | 'openCosmicTransmuter'
   | 'enterVoidRift'
+  | 'absorbDimensionEcho'
   | 'clearPlacement';
 
 interface QuickActionMenuProps {
@@ -103,6 +109,18 @@ export const QuickActionMenu: React.FC<QuickActionMenuProps> = ({
           </>
         )}
 
+        {context.targetType === 'dimensionEcho' && (
+          <button
+            onClick={() => run('absorbDimensionEcho')}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-teal-500/25 text-left text-xs font-semibold flex items-center gap-2 text-teal-200 transition"
+          >
+            <Ghost className="w-3.5 h-3.5 text-teal-400" />
+            <span className="truncate">
+              Absorb Echo ({context.echoLoftName || 'Past Loft'})
+            </span>
+          </button>
+        )}
+
         {context.targetType === 'voidRift' && (
           <button
             onClick={() => run('enterVoidRift')}
@@ -131,6 +149,24 @@ export const QuickActionMenu: React.FC<QuickActionMenuProps> = ({
               >
                 <Atom className="w-3.5 h-3.5 text-teal-400" />
                 <span>Open Molecular Synthesizer</span>
+              </button>
+            )}
+            {context.structureTypeId === 'cosmic_transmuter' && (
+              <button
+                onClick={() => run('openCosmicTransmuter')}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-fuchsia-500/20 text-left text-xs font-semibold flex items-center gap-2 text-fuchsia-200 transition"
+              >
+                <Dices className="w-3.5 h-3.5 text-fuchsia-400" />
+                <span>Open Cosmic Transmuter</span>
+              </button>
+            )}
+            {context.structureIntegrity !== undefined && context.structureIntegrity < 100 && (
+              <button
+                onClick={() => run('repairStructure')}
+                className="w-full px-2.5 py-1.5 rounded-lg hover:bg-emerald-500/20 text-left text-xs font-semibold flex items-center gap-2 text-emerald-200 transition"
+              >
+                <Wrench className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Repair Lightning Damage ({context.structureIntegrity}%)</span>
               </button>
             )}
             <button

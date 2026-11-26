@@ -208,6 +208,17 @@ export const BUILDING_CATALOG: BuildingBlockDef[] = [
     emissiveIntensity: 0.8,
     specialType: 'molecularSynthesizer',
   },
+  {
+    id: 'cosmic_transmuter',
+    name: 'Cosmic Transmuter',
+    category: 'utility',
+    cost: { runicStone: 16, aetherCrystals: 10, pyriteOre: 6 },
+    description: 'High-variance cosmic altar cycling 5 of a rare resource into 1 random other rare resource.',
+    color: '#e879f9',
+    emissive: '#c026d3',
+    emissiveIntensity: 0.85,
+    specialType: 'cosmicTransmuter',
+  },
 ];
 
 export function createStructureMesh(structure: PlacedStructure): THREE.Group {
@@ -795,6 +806,57 @@ export function createStructureMesh(structure: PlacedStructure): THREE.Group {
     const synthLight = new THREE.PointLight(0x14b8a6, 2.5, 11);
     synthLight.position.y = 2.0;
     group.add(synthLight);
+  } else if (def.id === 'cosmic_transmuter') {
+    const altar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.45, 0.8, 6),
+      new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.65, metalness: 0.4, flatShading: true })
+    );
+    altar.position.y = 0.4;
+    altar.castShadow = true;
+    altar.receiveShadow = true;
+    group.add(altar);
+
+    [-0.78, 0.78].forEach((px) => {
+      const crystal = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24, 1.4, 5),
+        new THREE.MeshStandardMaterial({
+          color: 0xe879f9,
+          emissive: 0xa21caf,
+          emissiveIntensity: 0.75,
+          roughness: 0.2,
+          metalness: 0.6,
+          flatShading: true,
+        })
+      );
+      crystal.position.set(px, 1.4, 0);
+      crystal.castShadow = true;
+      group.add(crystal);
+    });
+
+    const wheel = new THREE.Mesh(
+      new THREE.TorusGeometry(0.72, 0.09, 6, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf0abfc, emissive: 0xd946ef, emissiveIntensity: 0.95 })
+    );
+    wheel.position.y = 1.95;
+    wheel.name = 'beacon_ring1';
+    group.add(wheel);
+
+    const prism = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xd946ef,
+        emissiveIntensity: 1.0,
+        flatShading: true,
+      })
+    );
+    prism.position.y = 1.95;
+    prism.name = 'kiosk_orb';
+    group.add(prism);
+
+    const transmuterLight = new THREE.PointLight(0xe879f9, 2.8, 12);
+    transmuterLight.position.y = 2.1;
+    group.add(transmuterLight);
   } else {
     // Generic Code-Based Custom Structure Renderer driven by BuildingBlockDef properties
     const mainMat = new THREE.MeshStandardMaterial({

@@ -1,15 +1,17 @@
 import React from 'react';
-import { Play, Sparkles, Compass, Wand2, Shield, Radio } from 'lucide-react';
+import { Play, Sparkles, Compass, Wand2, Radio, Info } from 'lucide-react';
 import { sound } from '../game/audio';
 
 interface TitleScreenProps {
   onStartGame: () => void;
   onOpenControls: () => void;
+  onOpenAbout: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStartGame,
   onOpenControls,
+  onOpenAbout,
 }) => {
   const handleStart = () => {
     sound.startAmbient();
@@ -89,6 +91,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <Compass className="w-4 h-4 text-cyan-400" />
             <span>Controls & Codex</span>
           </button>
+
+          <button
+            onClick={onOpenAbout}
+            className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-indigo-500/40 text-indigo-200 hover:text-white font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Info className="w-4 h-4 text-indigo-400" />
+            <span>About</span>
+          </button>
         </div>
 
         {/* Feature Pills */}
@@ -110,10 +120,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Flat Control-Hint Line matched to genre */}
-      <div className="z-10 text-center">
+      {/* Flat Control-Hint Line + HUNRUTECH Tag */}
+      <div className="z-10 text-center space-y-1.5">
         <p className="text-xs text-slate-400 font-mono-num tracking-wide">
           <span className="text-cyan-400">WASD</span> Move · <span className="text-cyan-400">Space</span> Jump · <span className="text-cyan-400">Right-Drag</span> Orbit Camera · <span className="text-cyan-400">Left-Click</span> Mine / Place · <span className="text-cyan-400">Q / E</span> Rotate Block
+        </p>
+        <p className="text-[11px] text-indigo-300/80 tracking-wide">
+          made with curiosity at HUNRUTECH
         </p>
       </div>
     </div>

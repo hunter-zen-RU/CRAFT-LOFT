@@ -293,6 +293,16 @@ export const CRAFTABLE_ITEMS: CraftableItemDef[] = [
     cost: { runicStone: 18, aetherWood: 14, aetherCrystals: 6 },
     unlockStructureId: 'molecular_synthesizer',
   },
+  {
+    id: 'item_cosmic_transmuter',
+    name: 'Cosmic Transmuter',
+    category: 'gadget',
+    rarity: 'cosmic',
+    description: 'High-variance relic cycling 5 of a rare resource into 1 random other rare resource (+jackpot variance).',
+    accentColor: '#e879f9',
+    cost: { aetherCrystals: 10, pyriteOre: 6, celestialEssence: 15 },
+    unlockStructureId: 'cosmic_transmuter',
+  },
 ];
 
 export const DEFAULT_LOFTS: DimensionConfig[] = [
@@ -406,7 +416,9 @@ export class IdleManager {
     dimension: DimensionConfig,
     equippedTool: CraftedTool | null,
     questMultiplier: number = 1.0,
-    timeWarpMultiplier: number = 1.0
+    timeWarpMultiplier: number = 1.0,
+    essenceMultiplier: number = 1.0,
+    structureIntegrity?: Record<string, number>
   ) {
     if (timeWarpMultiplier === 0) {
       return {
@@ -428,8 +440,9 @@ export class IdleManager {
 
     const safeQuestMult = questMultiplier > 0 ? questMultiplier : 1.0;
     const safeTimeMult = timeWarpMultiplier > 0 ? timeWarpMultiplier : 1.0;
+    const safeEssenceMult = essenceMultiplier > 0 ? essenceMultiplier : 1.0;
     const rates: Partial<PlayerResources> = {
-      celestialEssence: 0.1 * safeQuestMult * safeTimeMult, // natural passive aura
+      celestialEssence: 0.1 * safeQuestMult * safeTimeMult * safeEssenceMult, // natural passive aura
       runicStone: 0,
       aetherWood: 0,
       pyriteOre: 0,
@@ -443,9 +456,10 @@ export class IdleManager {
 
     const catalog = getEffectiveBuildingCatalog();
 
-    // Check for beacon spire
+    // Check for beacon spire (must not be overloaded/offline at 0 integrity)
     dimension.structures.forEach((st) => {
-      if (st.typeId === 'multiverse_beacon') {
+      const integrity = structureIntegrity?.[st.id] ?? 100;
+      if (integrity > 0 && st.typeId === 'multiverse_beacon') {
         beaconMultiplier += 0.25 * (st.level || 1);
       }
     });
@@ -457,12 +471,15 @@ export class IdleManager {
     const totalMultiplier = beaconMultiplier * safeQuestMult * safeTimeMult;
 
     dimension.structures.forEach((st) => {
+      const integrity = structureIntegrity?.[st.id] ?? 100;
       const def = catalog.find((b) => b.id === st.typeId);
-      if (def?.idleYield) {
+      if (def?.idleYield && integrity > 0) {
         extractorCount++;
         const levelMult = 1 + ((st.level || 1) - 1) * 0.75;
         const res = def.idleYield.resource;
-        rates[res] = (rates[res] || 0) + def.idleYield.ratePerSec * levelMult * totalMultiplier;
+        const streakBonus = res === 'celestialEssence' ? safeEssenceMult : 1.0;
+        rates[res] =
+          (rates[res] || 0) + def.idleYield.ratePerSec * levelMult * totalMultiplier * streakBonus;
       }
     });
 

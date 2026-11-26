@@ -1,0 +1,89 @@
+name: Build Desktop Installers (.exe, .deb, .AppImage, .dmg)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install project dependencies
+        run: npm ci
+
+      - name: Typecheck application
+        run: npm run lint
+
+      - name: Build web bundle with relative paths for Electron
+        run: npx vite build --base=./
+
+      - name: Install Electron & electron-builder
+        run: npm install --no-save electron electron-builder
+
+      - name: Package desktop installers (Linux .deb / .AppImage)
+        if: matrix.platform == 'linux'
+        run: npx electron-builder --config electron-builder.json --linux AppImage deb --publish never
+
+      - name: Package desktop installers (Windows .exe)
+        if: matrix.platform == 'windows'
+        run: npx electron-builder --config electron-builder.json --win nsis portable --publish never
+
+      - name: Package desktop installers (macOS .dmg)
+        if: matrix.platform == 'macos'
+        run: npx electron-builder --config electron-builder.json --mac dmg --publish never
+
+      - name: Upload packaged installers as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-loft-${{ matrix.platform }}
+          path: |
+            release/*.exe
+            release/*.deb
+            release/*.AppImage
+            release/*.dmg
+          if-no-files-found: error
+
+  publish-release:
+    name: Create GitHub Release
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/**/*
+          generate_release_notes: true

@@ -8,8 +8,12 @@ import {
   CraftableItemDef,
   CraftedTool,
   DailyQuestState,
+  DailyStreakState,
   DimensionConfig,
+  DimensionEchoLayout,
   EmoteId,
+  GlobalWeatherEventState,
+  HauntedEchoBuff,
   IdleHarvestStats,
   PlacedStructure,
   PlayerResources,
@@ -90,6 +94,21 @@ import { DimensionTradeModal } from './components/DimensionTradeModal';
 import { TimeWarpModal } from './components/TimeWarpModal';
 import { VoidRiftModal } from './components/VoidRiftModal';
 import { MolecularSynthesizerModal } from './components/MolecularSynthesizerModal';
+import { CosmicTransmuterModal } from './components/CosmicTransmuterModal';
+import { DailyStreakModal } from './components/DailyStreakModal';
+import { AboutModal } from './components/AboutModal';
+import { recordLoftLayoutSnapshot } from './game/dimensionEchoes';
+import {
+  canClaimDailyCheckIn,
+  claimDailyStreakCheckIn,
+  getActiveEssenceMultiplier,
+  loadDailyStreakState,
+} from './game/dailyStreak';
+import {
+  getCurrentGlobalWeatherEvent,
+  subscribeGlobalWeatherBroadcast,
+  triggerManualGlobalAetherStorm,
+} from './game/globalWeather';
 import { TitleScreen } from './components/TitleScreen';
 
 const HISTORY_STORAGE_KEY = 'craftloft_resource_history_v1';
@@ -240,8 +259,23 @@ export default function App() {
   const [showTradeModal, setShowTradeModal] = useState(false);
   const [showTimeWarpModal, setShowTimeWarpModal] = useState(false);
   const [showSynthesizerModal, setShowSynthesizerModal] = useState(false);
+  const [showCosmicTransmuterModal, setShowCosmicTransmuterModal] = useState(false);
+  const [showDailyStreak, setShowDailyStreak] = useState(false);
+  const [showAbout, setShowAbout] = useState(false);
+  const [isTransmuterUnlocked, setIsTransmuterUnlocked] = useState<boolean>(
+    () => localStorage.getItem('craftloft_transmuter_unlocked') === '1'
+  );
   const [activeVoidRiftId, setActiveVoidRiftId] = useState<string | null>(null);
   const [voidRiftBuff, setVoidRiftBuff] = useState<VoidRiftBuff | null>(null);
+  const [hauntedEchoBuff, setHauntedEchoBuff] = useState<HauntedEchoBuff | null>(null);
+  const [dailyStreakState, setDailyStreakState] = useState<DailyStreakState>(() =>
+    loadDailyStreakState()
+  );
+  const [globalWeatherEvent, setGlobalWeatherEvent] = useState<GlobalWeatherEventState>(() =>
+    getCurrentGlobalWeatherEvent()
+  );
+  const [stormShieldExpiresAt, setStormShieldExpiresAt] = useState<number>(0);
+  const [structureIntegrity, setStructureIntegrity] = useState<Record<string, number>>({});
   const [timeWarpState, setTimeWarpState] = useState<TimeWarpState>(() =>
     loadTimeWarpState(dimension.id)
   );
@@ -290,10 +324,34 @@ export default function App() {
   }, [resources]);
 
   const activeQuestMultiplier = getActiveMultiplierFactor(dailyQuestState);
-  const questMultiplierRef = useRef<number>(activeQuestMultiplier);
+  const hauntedActiveMultiplier =
+    hauntedEchoBuff && hauntedEchoBuff.expiresAt > Date.now() ? hauntedEchoBuff.multiplier : 1;
+  const dailyEssenceMultiplier = getActiveEssenceMultiplier(dailyStreakState);
+  const dailyStreakClaimable = canClaimDailyCheckIn(dailyStreakState);
+  const globalHarvestMultiplier = globalWeatherEvent.isActive
+    ? globalWeatherEvent.harvestMultiplier
+    : 1.0;
+
+  const questMultiplierRef = useRef<number>(activeQuestMultiplier * hauntedActiveMultiplier);
+  const globalHarvestMultRef = useRef<number>(globalHarvestMultiplier);
+  const dailyEssenceMultRef = useRef<number>(dailyEssenceMultiplier);
+  const structureIntegrityRef = useRef<Record<string, number>>(structureIntegrity);
+
   useEffect(() => {
-    questMultiplierRef.current = activeQuestMultiplier;
-  }, [activeQuestMultiplier]);
+    questMultiplierRef.current = activeQuestMultiplier * hauntedActiveMultiplier;
+  }, [activeQuestMultiplier, hauntedActiveMultiplier]);
+
+  useEffect(() => {
+    globalHarvestMultRef.current = globalHarvestMultiplier;
+  }, [globalHarvestMultiplier]);
+
+  useEffect(() => {
+    dailyEssenceMultRef.current = dailyEssenceMultiplier;
+  }, [dailyEssenceMultiplier]);
+
+  useEffect(() => {
+    structureIntegrityRef.current = structureIntegrity;
+  }, [structureIntegrity]);
 
   const advanceQuestRef = useRef(
     (event: { type: QuestObjectiveType; resource?: ResourceType; amount?: number }) => {
@@ -323,8 +381,10 @@ export default function App() {
   // Keep references to callbacks to prevent engine recreations
   const callbacksRef = useRef({
     onHarvestResource: (type: ResourceType, amount: number) => {
-      const mult = questMultiplierRef.current || 1.0;
-      const scaledAmount = Math.max(1, Math.round(amount * mult));
+      const baseMult = questMultiplierRef.current || 1.0;
+      const stormMult = globalHarvestMultRef.current || 1.0;
+      const streakMult = type === 'celestialEssence' ? dailyEssenceMultRef.current || 1.0 : 1.0;
+      const scaledAmount = Math.max(1, Math.round(amount * baseMult * stormMult * streakMult));
       setResources((prev) => {
         const updated = {
           ...prev,
@@ -469,7 +529,14 @@ export default function App() {
       advanceQuestRef.current({ type: 'place_structures', amount: structures.length });
     },
     onRightClickQuickAction: (context: QuickActionContext) => {
-      setQuickActionContext(context);
+      if (context.targetType === 'structure' && context.structureId) {
+        setQuickActionContext({
+          ...context,
+          structureIntegrity: structureIntegrityRef.current[context.structureId] ?? 100,
+        });
+      } else {
+        setQuickActionContext(context);
+      }
     },
     onViewModeChanged: (mode: CameraViewMode) => {
       setCameraViewMode(mode);
@@ -512,8 +579,84 @@ export default function App() {
     onOpenMolecularSynthesizer: () => {
       setShowSynthesizerModal(true);
     },
+    onOpenCosmicTransmuter: () => {
+      setShowCosmicTransmuterModal(true);
+    },
     onInteractVoidRift: (riftId: string) => {
       setActiveVoidRiftId(riftId);
+    },
+    onAbsorbDimensionEcho: (echo: DimensionEchoLayout) => {
+      setHauntedEchoBuff({
+        sourceLoftName: echo.sourceLoftName,
+        multiplier: 1.75,
+        expiresAt: Date.now() + 45000,
+      });
+      setAchievementState((prev) => ({
+        ...prev,
+        stats: {
+          ...prev.stats,
+          echoesAbsorbedCount: (prev.stats.echoesAbsorbedCount || 0) + 1,
+        },
+      }));
+      setSocialNotice({
+        title: `Haunted Echo: ${echo.sourceLoftName}`,
+        subtitle: '+75% Haunted resource generation active for 45s',
+      });
+    },
+    onStructureLightningHit: (
+      structureId: string,
+      structureName: string,
+      blockedByShield: boolean
+    ) => {
+      if (blockedByShield) {
+        setResources((prev) => {
+          const updated = {
+            ...prev,
+            celestialEssence: (prev.celestialEssence || 0) + 3,
+          };
+          localStorage.setItem('craftloft_resources', JSON.stringify(updated));
+          return updated;
+        });
+        setAchievementState((prev) => ({
+          ...prev,
+          stats: {
+            ...prev.stats,
+            stormsDefendedCount: (prev.stats.stormsDefendedCount || 0) + 1,
+          },
+        }));
+        setSocialNotice({
+          title: `Shield Deflected Storm Strike!`,
+          subtitle: `${structureName} protected · +3 Celestial Essence absorbed`,
+        });
+      } else {
+        setStructureIntegrity((prev) => {
+          const currentHp = prev[structureId] ?? 100;
+          const nextHp = Math.max(0, currentHp - 35);
+          return { ...prev, [structureId]: nextHp };
+        });
+        setSocialNotice({
+          title: `Lightning Struck ${structureName}!`,
+          subtitle: 'Deploy Aether Shield or Repair damaged structures',
+        });
+      }
+    },
+    onRepairStructure: (structureId: string) => {
+      setStructureIntegrity((prev) => {
+        const next = { ...prev };
+        delete next[structureId];
+        return next;
+      });
+      setAchievementState((prev) => ({
+        ...prev,
+        stats: {
+          ...prev.stats,
+          stormsDefendedCount: (prev.stats.stormsDefendedCount || 0) + 1,
+        },
+      }));
+      setSocialNotice({
+        title: 'Structure Repaired',
+        subtitle: 'Integrity restored to 100%',
+      });
     },
   });
 
@@ -521,7 +664,8 @@ export default function App() {
   const timeWarpMultiplier = getEffectiveTimeWarpMultiplier(timeWarpState);
   const voidRiftActiveMultiplier =
     voidRiftBuff && voidRiftBuff.expiresAt > Date.now() ? voidRiftBuff.multiplier : 1;
-  const effectiveIdleMultiplier = activeQuestMultiplier * voidRiftActiveMultiplier;
+  const effectiveIdleMultiplier =
+    activeQuestMultiplier * voidRiftActiveMultiplier * hauntedActiveMultiplier;
 
   const { rates: idleRates } = useMemo(
     () =>
@@ -529,9 +673,18 @@ export default function App() {
         dimension,
         equippedTool,
         effectiveIdleMultiplier,
-        timeWarpMultiplier
+        timeWarpMultiplier,
+        dailyEssenceMultiplier,
+        structureIntegrity
       ),
-    [dimension, equippedTool, effectiveIdleMultiplier, timeWarpMultiplier]
+    [
+      dimension,
+      equippedTool,
+      effectiveIdleMultiplier,
+      timeWarpMultiplier,
+      dailyEssenceMultiplier,
+      structureIntegrity,
+    ]
   );
 
   const idleRatesRef = useRef(idleRates);
@@ -584,7 +737,12 @@ export default function App() {
         onOpenTradeKiosk: () => callbacksRef.current.onOpenTradeKiosk(),
         onOpenMolecularSynthesizer: () =>
           callbacksRef.current.onOpenMolecularSynthesizer(),
+        onOpenCosmicTransmuter: () => callbacksRef.current.onOpenCosmicTransmuter(),
         onInteractVoidRift: (riftId) => callbacksRef.current.onInteractVoidRift(riftId),
+        onAbsorbDimensionEcho: (echo) => callbacksRef.current.onAbsorbDimensionEcho(echo),
+        onStructureLightningHit: (id, name, blocked) =>
+          callbacksRef.current.onStructureLightningHit(id, name, blocked),
+        onRepairStructure: (id) => callbacksRef.current.onRepairStructure(id),
       },
       equippedTool
     );
@@ -684,6 +842,10 @@ export default function App() {
     achievementState.stats.timeWarpsCraftedCount,
     achievementState.stats.voidRiftsClearedCount,
     achievementState.stats.molecularSynthesesCount,
+    achievementState.stats.echoesAbsorbedCount,
+    achievementState.stats.cosmicTransmutationsCount,
+    achievementState.stats.stormsDefendedCount,
+    achievementState.stats.dailyStreakBest,
     achievementState.stats.physicsModificationsCount,
     achievementState.stats.customDimensionsCreated,
     achievementState.stats.godAscensionsCount,
@@ -852,6 +1014,55 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [voidRiftBuff]);
 
+  // Auto-expire Haunted Dimension Echo buff after 45 seconds
+  useEffect(() => {
+    if (!hauntedEchoBuff) return;
+    const msLeft = hauntedEchoBuff.expiresAt - Date.now();
+    if (msLeft <= 0) {
+      setHauntedEchoBuff(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setHauntedEchoBuff(null);
+      setSocialNotice({
+        title: 'Spectral Echo Faded',
+        subtitle: 'Haunted resource generation bonus ended',
+      });
+    }, msLeft + 100);
+    return () => clearTimeout(timer);
+  }, [hauntedEchoBuff]);
+
+  // Record per-loft structure snapshots for cross-loft Dimension Echoes
+  useEffect(() => {
+    recordLoftLayoutSnapshot(dimension);
+  }, [dimension.id, dimension.name, dimension.structures]);
+
+  // Synchronized Global Weather Event ticker + BroadcastChannel sync
+  useEffect(() => {
+    const syncWeather = () => {
+      const current = getCurrentGlobalWeatherEvent();
+      setGlobalWeatherEvent(current);
+      engineRef.current?.setGlobalStormActive(current.isActive);
+    };
+    syncWeather();
+    const interval = setInterval(syncWeather, 1000);
+    const unsubscribe = subscribeGlobalWeatherBroadcast(syncWeather);
+    return () => {
+      clearInterval(interval);
+      unsubscribe();
+    };
+  }, []);
+
+  // Expire Storm Shield when its duration ends
+  useEffect(() => {
+    if (stormShieldExpiresAt <= Date.now()) return;
+    const msLeft = stormShieldExpiresAt - Date.now();
+    const timer = setTimeout(() => {
+      setStormShieldExpiresAt(0);
+    }, msLeft + 50);
+    return () => clearTimeout(timer);
+  }, [stormShieldExpiresAt]);
+
   // Number key 1-9 & 0 quick-select hotbar shortcuts (disabled while Emote Wheel or modals are open)
   useEffect(() => {
     if (gameState !== 'playing') return;
@@ -862,6 +1073,8 @@ export default function App() {
       showPhysicsSettings ||
       showMessages ||
       showControls ||
+      showAbout ||
+      showDailyStreak ||
       showAchievements ||
       showJournal ||
       showDailyQuests ||
@@ -870,6 +1083,7 @@ export default function App() {
       showTradeModal ||
       showTimeWarpModal ||
       showSynthesizerModal ||
+      showCosmicTransmuterModal ||
       Boolean(activeVoidRiftId) ||
       showBlueprints;
     if (anyModalOpen) return;
@@ -911,6 +1125,8 @@ export default function App() {
     showPhysicsSettings,
     showMessages,
     showControls,
+    showAbout,
+    showDailyStreak,
     showAchievements,
     showJournal,
     showDailyQuests,
@@ -919,6 +1135,7 @@ export default function App() {
     showTradeModal,
     showTimeWarpModal,
     showSynthesizerModal,
+    showCosmicTransmuterModal,
     activeVoidRiftId,
     showBlueprints,
     registryVersion,
@@ -1078,8 +1295,10 @@ export default function App() {
       action === 'pick' ||
       action === 'cycleView' ||
       action === 'upgradeStructure' ||
+      action === 'repairStructure' ||
       action === 'dismantleStructure' ||
-      action === 'enterVoidRift'
+      action === 'enterVoidRift' ||
+      action === 'absorbDimensionEcho'
     ) {
       engineRef.current?.executeQuickAction(action);
     } else if (action === 'clearPlacement' || action === 'equipMineTool') {
@@ -1093,6 +1312,8 @@ export default function App() {
       setShowTradeModal(true);
     } else if (action === 'openMolecularSynthesizer') {
       setShowSynthesizerModal(true);
+    } else if (action === 'openCosmicTransmuter') {
+      setShowCosmicTransmuterModal(true);
     }
   };
 
@@ -1176,6 +1397,49 @@ export default function App() {
     setSocialNotice({
       title: 'Molecular Synthesis Complete',
       subtitle: `+${toAmount} ${RESOURCE_META[toResource].label} synthesized`,
+    });
+  };
+
+  const handleCosmicTransmute = (result: {
+    fromResource: ResourceType;
+    fromAmount: number;
+    toResource: ResourceType;
+    toAmount: number;
+    tierLabel: string;
+    consolationEssence: number;
+  }) => {
+    if ((resources[result.fromResource] || 0) < result.fromAmount) return;
+    setResources((prev) => {
+      const updated: PlayerResources = {
+        ...prev,
+        [result.fromResource]: Math.max(
+          0,
+          (prev[result.fromResource] || 0) - result.fromAmount
+        ),
+        [result.toResource]: (prev[result.toResource] || 0) + result.toAmount,
+        celestialEssence: (prev.celestialEssence || 0) + result.consolationEssence,
+      };
+      localStorage.setItem('craftloft_resources', JSON.stringify(updated));
+      return updated;
+    });
+    setAchievementState((prev) => ({
+      ...prev,
+      stats: {
+        ...prev.stats,
+        cosmicTransmutationsCount: (prev.stats.cosmicTransmutationsCount || 0) + 1,
+      },
+    }));
+    if (result.toAmount > 0) {
+      sound.playCraftSuccess();
+    } else {
+      sound.playMiningHit('stone');
+    }
+    setSocialNotice({
+      title: `Cosmic Transmuter: ${result.tierLabel}`,
+      subtitle:
+        result.toAmount > 0
+          ? `Cycled ${result.fromAmount} ${RESOURCE_META[result.fromResource].label} → +${result.toAmount} ${RESOURCE_META[result.toResource].label}`
+          : `Fizzled into +${result.consolationEssence} Celestial Essence dust`,
     });
   };
 
@@ -1313,6 +1577,11 @@ export default function App() {
       engineRef.current?.grantSpeedSurge(item.speedSurgeSeconds);
     }
 
+    if (item.unlockStructureId === 'cosmic_transmuter') {
+      setIsTransmuterUnlocked(true);
+      localStorage.setItem('craftloft_transmuter_unlocked', '1');
+    }
+
     if (item.unlockStructureId) {
       const found = getEffectiveBuildingCatalog().find((b) => b.id === item.unlockStructureId);
       if (found) {
@@ -1397,6 +1666,121 @@ export default function App() {
     sound.playPlaceBlock();
   };
 
+  const handleActivateStormShield = () => {
+    const isGod = dimension.role === 'god';
+    if (!isGod && resources.celestialEssence < 10) {
+      setSocialNotice({
+        title: 'Insufficient Essence',
+        subtitle: 'Need 10 Celestial Essence to deploy the Aether Storm Shield',
+      });
+      return;
+    }
+    if (!isGod) {
+      setResources((prev) => {
+        const updated = {
+          ...prev,
+          celestialEssence: Math.max(0, prev.celestialEssence - 10),
+        };
+        localStorage.setItem('craftloft_resources', JSON.stringify(updated));
+        return updated;
+      });
+    }
+    const durationMs = 25_000;
+    setStormShieldExpiresAt(Date.now() + durationMs);
+    engineRef.current?.activateStormShield(durationMs);
+    setAchievementState((prev) => ({
+      ...prev,
+      stats: {
+        ...prev.stats,
+        stormsDefendedCount: (prev.stats.stormsDefendedCount || 0) + 1,
+      },
+    }));
+    setSocialNotice({
+      title: 'Aether Storm Shield Deployed (25s)',
+      subtitle: 'Deflects lightning into +3 Celestial Essence surges!',
+    });
+  };
+
+  const handleRepairAllStructures = () => {
+    const damagedIds = Object.keys(structureIntegrity).filter(
+      (id) => (structureIntegrity[id] ?? 100) < 100
+    );
+    if (damagedIds.length === 0) return;
+
+    const stoneCost = resources.runicStone >= 5 && dimension.role !== 'god' ? 5 : 0;
+    if (stoneCost > 0) {
+      setResources((prev) => {
+        const updated = {
+          ...prev,
+          runicStone: Math.max(0, prev.runicStone - stoneCost),
+        };
+        localStorage.setItem('craftloft_resources', JSON.stringify(updated));
+        return updated;
+      });
+    }
+
+    const repairedStructs = dimension.structures.filter((s) => damagedIds.includes(s.id));
+    engineRef.current?.flashRepairEffect(repairedStructs);
+    setStructureIntegrity({});
+    setAchievementState((prev) => ({
+      ...prev,
+      stats: {
+        ...prev.stats,
+        stormsDefendedCount: (prev.stats.stormsDefendedCount || 0) + 1,
+      },
+    }));
+    setSocialNotice({
+      title: `Repaired ${damagedIds.length} Structure${damagedIds.length > 1 ? 's' : ''}`,
+      subtitle: 'All Loft extractors restored to 100% integrity',
+    });
+  };
+
+  const handleTriggerGlobalStorm = () => {
+    const ev = triggerManualGlobalAetherStorm(60_000);
+    setGlobalWeatherEvent(ev);
+    engineRef.current?.setGlobalStormActive(true);
+    sound.playWarp();
+    setSocialNotice({
+      title: 'Global Aether Storm Summoned!',
+      subtitle: '2x Harvest Rates across all Lofts — Defend structures from lightning!',
+    });
+  };
+
+  const handleClaimDailyStreak = () => {
+    const { nextState, claimedTier } = claimDailyStreakCheckIn(dailyStreakState);
+    if (!claimedTier) return;
+    setDailyStreakState(nextState);
+    setResources((prev) => {
+      const updated = {
+        ...prev,
+        celestialEssence: (prev.celestialEssence || 0) + claimedTier.bonusEssence,
+        voidShards: (prev.voidShards || 0) + claimedTier.bonusVoidShards,
+      };
+      localStorage.setItem('craftloft_resources', JSON.stringify(updated));
+      return updated;
+    });
+    setAchievementState((prev) => ({
+      ...prev,
+      stats: {
+        ...prev.stats,
+        dailyStreakBest: Math.max(prev.stats.dailyStreakBest || 0, nextState.streakDays),
+      },
+    }));
+    sound.playCraftSuccess();
+    setSocialNotice({
+      title: `Day ${nextState.streakDays} Streak Claimed!`,
+      subtitle: `${claimedTier.essenceMultiplier.toFixed(2)}x Celestial Essence Multiplier Active (+${claimedTier.bonusEssence} Essence)`,
+    });
+  };
+
+  const damagedStructuresCount = dimension.structures.filter(
+    (s) => (structureIntegrity[s.id] ?? 100) < 100
+  ).length;
+  const offlineStructuresCount = dimension.structures.filter(
+    (s) => (structureIntegrity[s.id] ?? 100) <= 0
+  ).length;
+  const stormShieldActive = stormShieldExpiresAt > Date.now();
+
   const dailyQuestsCompletedCount = dailyQuestState.quests.filter((q) => q.completed).length;
   const hasClaimableQuests = dailyQuestState.quests.some((q) => q.completed && !q.claimed);
 
@@ -1413,6 +1797,7 @@ export default function App() {
             setGameState('playing');
           }}
           onOpenControls={() => setShowControls(true)}
+          onOpenAbout={() => setShowAbout(true)}
         />
       )}
 
@@ -1462,11 +1847,25 @@ export default function App() {
           onOpenCodeStudio={() => setShowCodeStudio(true)}
           onOpenTrade={() => setShowTradeModal(true)}
           onOpenSynthesizer={() => setShowSynthesizerModal(true)}
+          onOpenCosmicTransmuter={() => setShowCosmicTransmuterModal(true)}
           onOpenTimeWarp={() => setShowTimeWarpModal(true)}
           timeWarpState={timeWarpState}
           voidRiftBuff={voidRiftBuff}
+          hauntedEchoBuff={hauntedEchoBuff}
           onOpenMessages={() => setShowMessages(true)}
           onOpenControls={() => setShowControls(true)}
+          onOpenAbout={() => setShowAbout(true)}
+          onOpenDailyStreak={() => setShowDailyStreak(true)}
+          dailyStreakState={dailyStreakState}
+          dailyStreakClaimable={dailyStreakClaimable}
+          dailyEssenceMultiplier={dailyEssenceMultiplier}
+          globalWeatherEvent={globalWeatherEvent}
+          stormShieldActive={stormShieldActive}
+          damagedStructuresCount={damagedStructuresCount}
+          offlineStructuresCount={offlineStructuresCount}
+          onActivateStormShield={handleActivateStormShield}
+          onRepairAllStructures={handleRepairAllStructures}
+          onTriggerGlobalStorm={handleTriggerGlobalStorm}
           playerPos={playerPos}
           headingDegrees={headingDegrees}
           currentBiomeId={detectBiomeAtPosition(playerPos.x, playerPos.y, playerPos.z)}
@@ -1737,6 +2136,43 @@ export default function App() {
           onClose={() => setShowSynthesizerModal(false)}
         />
       )}
+
+      {/* Cosmic Transmuter 5:1 High-Variance Modal */}
+      {showCosmicTransmuterModal && (
+        <CosmicTransmuterModal
+          dimension={dimension}
+          resources={resources}
+          isTransmuterUnlocked={isTransmuterUnlocked}
+          onCraftTransmuter={(item) => {
+            handleCraftItem(item);
+            setIsTransmuterUnlocked(true);
+            localStorage.setItem('craftloft_transmuter_unlocked', '1');
+          }}
+          onBuildTransmuter={() => {
+            const found = getEffectiveBuildingCatalog().find(
+              (b) => b.id === 'cosmic_transmuter'
+            );
+            if (found) {
+              setActiveBlueprint(null);
+              setActiveBlock(found);
+            }
+          }}
+          onTransmute={handleCosmicTransmute}
+          onClose={() => setShowCosmicTransmuterModal(false)}
+        />
+      )}
+
+      {/* Daily Login Streak Modal */}
+      {showDailyStreak && (
+        <DailyStreakModal
+          streakState={dailyStreakState}
+          onClaimCheckIn={handleClaimDailyStreak}
+          onClose={() => setShowDailyStreak(false)}
+        />
+      )}
+
+      {/* About CRAFT LOFT Modal */}
+      {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
 
       {/* Controls & Codex Modal */}
       {showControls && <ControlsModal onClose={() => setShowControls(false)} />}

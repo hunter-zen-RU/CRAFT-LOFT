@@ -6,6 +6,7 @@ import {
   CameraViewMode,
   CraftedTool,
   DimensionConfig,
+  DimensionEchoLayout,
   EmoteId,
   PlacedStructure,
   PlayerResources,
@@ -18,6 +19,7 @@ import { AvatarController, createPlayerAvatar } from './avatar';
 import { createStructureMesh } from './structures';
 import { getEffectiveBuildingCatalog } from './customRegistry';
 import { createProceduralSkyboxTexture } from './skyboxGenerator';
+import { pickRandomDimensionEcho } from './dimensionEchoes';
 import { generateWorld, WorldData } from './worldGenerator';
 import { multiverseSync, PeerPlayer } from './multiplayerSync';
 import { WeatherEffectLayer } from './WeatherEffectLayer';
@@ -43,7 +45,15 @@ export interface EngineCallbacks {
   onHeadingChanged?: (headingDegrees: number) => void;
   onOpenTradeKiosk?: () => void;
   onOpenMolecularSynthesizer?: () => void;
+  onOpenCosmicTransmuter?: () => void;
   onInteractVoidRift?: (riftId: string) => void;
+  onAbsorbDimensionEcho?: (echo: DimensionEchoLayout) => void;
+  onStructureLightningHit?: (
+    structureId: string,
+    structureName: string,
+    blockedByShield: boolean
+  ) => void;
+  onRepairStructure?: (structureId: string) => void;
 }
 
 export class CraftLoftEngine {
@@ -108,8 +118,10 @@ export class CraftLoftEngine {
   private hoveredNode: ResourceNode | null = null;
   private hoveredStructure: PlacedStructure | null = null;
   private hoveredVoidRiftId: string | null = null;
+  private hoveredEchoId: string | null = null;
   private targetActionStructure: PlacedStructure | null = null;
   private targetVoidRiftId: string | null = null;
+  private targetEchoId: string | null = null;
   private lastHitPoint: THREE.Vector3 | null = null;
 
   // Void Rifts
@@ -126,6 +138,18 @@ export class CraftLoftEngine {
     core: THREE.Mesh;
   }[] = [];
   private riftSpawnTimer: number = 0;
+
+  // Dimension Echoes (Spectral past loft layouts)
+  private echoesGroup: THREE.Group = new THREE.Group();
+  private activeEchoes: {
+    layout: DimensionEchoLayout;
+    x: number;
+    y: number;
+    z: number;
+    group: THREE.Group;
+    spectralMats: THREE.MeshStandardMaterial[];
+  }[] = [];
+  private echoSpawnTimer: number = 0;
 
   // Particles & Visuals
   private particleGroup: THREE.Group = new THREE.Group();
@@ -148,6 +172,14 @@ export class CraftLoftEngine {
   private lastEmittedPos: THREE.Vector3 = new THREE.Vector3(9999, 9999, 9999);
   private lastEmittedHeading: number = -999;
   private lastUiEmitTime: number = 0;
+
+  // Global Weather Events (Aether Storm Lightning & Shield Dome)
+  private globalStormActive: boolean = false;
+  private stormShieldExpiresAt: number = 0;
+  private stormLightningTimer: number = 3.2;
+  private lightningGroup: THREE.Group = new THREE.Group();
+  private lightningBolts: { group: THREE.Group; life: number; maxLife: number }[] = [];
+  private stormShieldMesh: THREE.Mesh | null = null;
 
   // Multiplayer Peer Meshes & Controllers
   private peerMeshes: Map<string, THREE.Group> = new Map();
@@ -220,12 +252,26 @@ export class CraftLoftEngine {
     this.initWorld();
     this.currentWorldSignature = this.getWorldSignature(this.dimension);
 
-    // 6. Structure, Void Rifts, Multiplayer & Weather Effect Layer Groups
+    // 6. Structure, Void Rifts, Dimension Echoes, Multiplayer & Weather Effect Layer Groups
     this.scene.add(this.placedStructuresGroup);
     this.scene.add(this.voidRiftsGroup);
+    this.scene.add(this.echoesGroup);
+    this.scene.add(this.lightningGroup);
     this.scene.add(this.peerPlayersGroup);
     this.scene.add(this.simulatedTravelersGroup);
     this.scene.add(this.particleGroup);
+
+    this.stormShieldMesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(3.2, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.35,
+      })
+    );
+    this.stormShieldMesh.visible = false;
+    this.scene.add(this.stormShieldMesh);
 
     this.weatherLayer = new WeatherEffectLayer(this.dimension.weather, this.dimension.skyTheme);
     this.scene.add(this.weatherLayer.points);
@@ -407,10 +453,13 @@ export class CraftLoftEngine {
     // Render pre-existing structures in dimension
     this.rebuildPlacedStructures();
 
-    // Reset & seed Void Rifts across the terrain
+    // Reset & seed Void Rifts and Spectral Dimension Echoes across the terrain
     this.clearVoidRifts();
     this.spawnVoidRift(18, 26);
     this.spawnVoidRift(30, 52);
+
+    this.clearDimensionEchoes();
+    this.spawnDimensionEcho(14, 24);
   }
 
   public rebuildPlacedStructures() {
@@ -666,6 +715,18 @@ export class CraftLoftEngine {
       return;
     }
 
+    // Interact with hovered Dimension Echo
+    if (this.hoveredEchoId) {
+      const echo = this.activeEchoes.find((e) => e.layout.id === this.hoveredEchoId);
+      if (echo) {
+        const dist = this.playerPos.distanceTo(new THREE.Vector3(echo.x, echo.y, echo.z));
+        if (dist <= 13) {
+          this.absorbEchoById(echo.layout.id);
+        }
+      }
+      return;
+    }
+
     // Interact with hovered Void Rift
     if (this.hoveredVoidRiftId) {
       const rift = this.voidRifts.find((r) => r.id === this.hoveredVoidRiftId);
@@ -737,6 +798,21 @@ export class CraftLoftEngine {
             10
           );
           this.callbacks.onOpenMolecularSynthesizer?.();
+        } else if (
+          def?.specialType === 'cosmicTransmuter' ||
+          this.hoveredStructure.typeId === 'cosmic_transmuter'
+        ) {
+          sound.playCraftSuccess();
+          this.spawnParticleBurst(
+            new THREE.Vector3(
+              this.hoveredStructure.x,
+              this.hoveredStructure.y + 1.6,
+              this.hoveredStructure.z
+            ),
+            0xe879f9,
+            10
+          );
+          this.callbacks.onOpenCosmicTransmuter?.();
         } else if (def?.category === 'extractor') {
           this.callbacks.onHarvestResource('celestialEssence', 1);
         }
@@ -812,8 +888,21 @@ export class CraftLoftEngine {
     this.updateRaycasting();
 
     let context: QuickActionContext;
-    if (this.hoveredVoidRiftId) {
+    if (this.hoveredEchoId) {
+      const echo = this.activeEchoes.find((e) => e.layout.id === this.hoveredEchoId);
       this.targetActionStructure = null;
+      this.targetVoidRiftId = null;
+      this.targetEchoId = this.hoveredEchoId;
+      context = {
+        screenX: clientX,
+        screenY: clientY,
+        targetType: 'dimensionEcho',
+        echoId: this.hoveredEchoId,
+        echoLoftName: echo?.layout.sourceLoftName || 'Past Loft',
+      };
+    } else if (this.hoveredVoidRiftId) {
+      this.targetActionStructure = null;
+      this.targetEchoId = null;
       this.targetVoidRiftId = this.hoveredVoidRiftId;
       context = {
         screenX: clientX,
@@ -824,6 +913,7 @@ export class CraftLoftEngine {
     } else if (this.hoveredNode) {
       this.targetActionStructure = null;
       this.targetVoidRiftId = null;
+      this.targetEchoId = null;
       context = {
         screenX: clientX,
         screenY: clientY,
@@ -833,6 +923,7 @@ export class CraftLoftEngine {
     } else if (this.hoveredStructure) {
       this.targetActionStructure = this.hoveredStructure;
       this.targetVoidRiftId = null;
+      this.targetEchoId = null;
       const def = getEffectiveBuildingCatalog().find(
         (b) => b.id === this.hoveredStructure!.typeId
       );
@@ -848,6 +939,7 @@ export class CraftLoftEngine {
     } else {
       this.targetActionStructure = null;
       this.targetVoidRiftId = null;
+      this.targetEchoId = null;
       context = {
         screenX: clientX,
         screenY: clientY,
@@ -1059,6 +1151,131 @@ export class CraftLoftEngine {
     });
   }
 
+  private findEchoFromObject(obj: THREE.Object3D | null): string | null {
+    let curr: THREE.Object3D | null = obj;
+    while (curr) {
+      if (curr.name && curr.name.startsWith('dimecho_')) {
+        return curr.name.replace('dimecho_', '');
+      }
+      curr = curr.parent;
+    }
+    return null;
+  }
+
+  private clearDimensionEchoes() {
+    while (this.echoesGroup.children.length > 0) {
+      const child = this.echoesGroup.children[0];
+      this.echoesGroup.remove(child);
+      this.disposeObjectTree(child);
+    }
+    this.activeEchoes = [];
+    this.hoveredEchoId = null;
+    this.targetEchoId = null;
+  }
+
+  private spawnDimensionEcho(minRadius: number = 14, maxRadius: number = 42) {
+    if (!this.worldData || this.activeEchoes.length >= 2) return;
+    const layout = pickRandomDimensionEcho(this.dimension);
+    const angle = Math.random() * Math.PI * 2;
+    const radius = minRadius + Math.random() * Math.max(4, maxRadius - minRadius);
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const y = this.worldData.getHeightAt(x, z);
+
+    const group = new THREE.Group();
+    group.name = `dimecho_${layout.id}`;
+    group.position.set(x, y + 0.35, z);
+
+    const spectralMats: THREE.MeshStandardMaterial[] = [];
+
+    layout.blocks.forEach((b, idx) => {
+      const tempStruct: PlacedStructure = {
+        id: `ghost_${layout.id}_${idx}`,
+        typeId: b.typeId,
+        x: b.dx,
+        y: b.dy,
+        z: b.dz,
+        rotationY: b.rotationY,
+        placedAt: 0,
+      };
+      const blockMesh = createStructureMesh(tempStruct);
+      // Remove point lights on spectral echoes so scene lights stay fast & clean
+      const lightsToRemove: THREE.Object3D[] = [];
+      blockMesh.traverse((child) => {
+        if (child instanceof THREE.PointLight) {
+          lightsToRemove.push(child);
+        } else if (child instanceof THREE.Mesh) {
+          child.castShadow = false;
+          child.receiveShadow = false;
+          const ghostMat = new THREE.MeshStandardMaterial({
+            color: 0x5eead4,
+            emissive: 0x0d9488,
+            emissiveIntensity: 0.9,
+            transparent: true,
+            opacity: 0.42,
+            roughness: 0.2,
+            metalness: 0.35,
+            depthWrite: false,
+            flatShading: true,
+          });
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => m.dispose());
+          } else if (child.material) {
+            child.material.dispose();
+          }
+          child.material = ghostMat;
+          spectralMats.push(ghostMat);
+        }
+      });
+      lightsToRemove.forEach((l) => l.parent?.remove(l));
+      group.add(blockMesh);
+    });
+
+    // Spectral aura ring & generous invisible click collider
+    const spectralRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.1, 0.06, 6, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0x2dd4bf,
+        transparent: true,
+        opacity: 0.5,
+      })
+    );
+    spectralRing.rotation.x = Math.PI / 2;
+    spectralRing.position.y = 0.05;
+    group.add(spectralRing);
+
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(2.8, 8, 8),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitSphere.position.y = 1.5;
+    group.add(hitSphere);
+
+    this.echoesGroup.add(group);
+    this.activeEchoes.push({
+      layout,
+      x,
+      y,
+      z,
+      group,
+      spectralMats,
+    });
+  }
+
+  private absorbEchoById(echoId: string) {
+    const idx = this.activeEchoes.findIndex((e) => e.layout.id === echoId);
+    if (idx === -1) return;
+    const echo = this.activeEchoes[idx];
+    sound.playWarp();
+    this.spawnParticleBurst(new THREE.Vector3(echo.x, echo.y + 1.5, echo.z), 0x2dd4bf, 18);
+    this.echoesGroup.remove(echo.group);
+    this.disposeObjectTree(echo.group);
+    this.activeEchoes.splice(idx, 1);
+    if (this.hoveredEchoId === echoId) this.hoveredEchoId = null;
+    if (this.targetEchoId === echoId) this.targetEchoId = null;
+    this.callbacks.onAbsorbDimensionEcho?.(echo.layout);
+  }
+
   public consumeVoidRift(riftId: string) {
     const idx = this.voidRifts.findIndex((r) => r.id === riftId);
     if (idx === -1) return;
@@ -1080,15 +1297,20 @@ export class CraftLoftEngine {
       ...this.worldData.floatingIslands.children,
       ...this.placedStructuresGroup.children,
       ...this.voidRiftsGroup.children,
+      ...this.echoesGroup.children,
     ], true);
 
     if (intersects.length > 0) {
       const hit = intersects[0];
       this.lastHitPoint = hit.point.clone();
-      this.hoveredVoidRiftId = this.findVoidRiftFromObject(hit.object);
-      this.hoveredStructure = this.hoveredVoidRiftId
+      this.hoveredEchoId = this.findEchoFromObject(hit.object);
+      this.hoveredVoidRiftId = this.hoveredEchoId
         ? null
-        : this.findStructureFromObject(hit.object);
+        : this.findVoidRiftFromObject(hit.object);
+      this.hoveredStructure =
+        this.hoveredEchoId || this.hoveredVoidRiftId
+          ? null
+          : this.findStructureFromObject(hit.object);
 
       if (this.activeBlueprint) {
         const gridSize = 1.6;
@@ -1161,7 +1383,18 @@ export class CraftLoftEngine {
       }
 
       this.hoveredNode = closestNode;
-      if (this.hoveredVoidRiftId) {
+      if (this.hoveredEchoId) {
+        const echo = this.activeEchoes.find((e) => e.layout.id === this.hoveredEchoId);
+        const dist = echo
+          ? this.playerPos.distanceTo(new THREE.Vector3(echo.x, echo.y, echo.z))
+          : 999;
+        this.callbacks.onTargetChanged({
+          name:
+            dist <= 13
+              ? `Spectral Echo: ${echo?.layout.sourceLoftName || 'Past Loft'} (Click for Haunted Bonus)`
+              : `Spectral Echo (${Math.round(dist)}m — Move Closer)`,
+        });
+      } else if (this.hoveredVoidRiftId) {
         const rift = this.voidRifts.find((r) => r.id === this.hoveredVoidRiftId);
         const dist = rift
           ? this.playerPos.distanceTo(new THREE.Vector3(rift.x, rift.y, rift.z))
@@ -1195,6 +1428,7 @@ export class CraftLoftEngine {
       this.hoveredNode = null;
       this.hoveredStructure = null;
       this.hoveredVoidRiftId = null;
+      this.hoveredEchoId = null;
       this.lastHitPoint = null;
       this.callbacks.onTargetChanged(null);
     }
@@ -1518,6 +1752,76 @@ export class CraftLoftEngine {
       }
     }
 
+    // Animate transient Spectral Dimension Echoes and spawn/despawn periodically
+    for (let i = this.activeEchoes.length - 1; i >= 0; i--) {
+      const e = this.activeEchoes[i];
+      if (now >= e.layout.expiresAt) {
+        this.echoesGroup.remove(e.group);
+        this.disposeObjectTree(e.group);
+        this.activeEchoes.splice(i, 1);
+        continue;
+      }
+      e.group.position.y = e.y + 0.35 + Math.sin(this.visualElapsed * 1.6 + i * 1.7) * 0.16;
+      const shimmer = 0.34 + Math.sin(this.visualElapsed * 2.5 + i) * 0.1;
+      e.spectralMats.forEach((m) => {
+        m.opacity = shimmer;
+      });
+    }
+
+    this.echoSpawnTimer += dt;
+    if (this.echoSpawnTimer >= 26) {
+      this.echoSpawnTimer = 0;
+      if (this.activeEchoes.length < 2) {
+        this.spawnDimensionEcho(16, 46);
+      }
+    }
+
+    // Animate Global Aether Storm lightning bolts & Storm Shield dome
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      const bolt = this.lightningBolts[i];
+      bolt.life += dt;
+      if (bolt.life >= bolt.maxLife) {
+        this.lightningGroup.remove(bolt.group);
+        this.disposeObjectTree(bolt.group);
+        this.lightningBolts.splice(i, 1);
+        continue;
+      }
+      const alpha = Math.max(0, 1 - bolt.life / bolt.maxLife);
+      bolt.group.traverse((child) => {
+        if (child instanceof THREE.Line || child instanceof THREE.Mesh) {
+          const mat = child.material as THREE.Material & { opacity?: number };
+          if (typeof mat.opacity === 'number') {
+            mat.opacity = alpha;
+          }
+        } else if (child instanceof THREE.PointLight) {
+          child.intensity = 6 * alpha;
+        }
+      });
+    }
+
+    if (this.stormShieldMesh) {
+      const shieldActive = now < this.stormShieldExpiresAt;
+      this.stormShieldMesh.visible = shieldActive;
+      if (shieldActive) {
+        this.stormShieldMesh.position.set(this.playerPos.x, this.playerPos.y + 1.2, this.playerPos.z);
+        this.stormShieldMesh.rotation.y += dt * 0.9;
+        this.stormShieldMesh.rotation.x += dt * 0.35;
+      }
+    }
+
+    if (this.globalStormActive && this.dimension.structures.length > 0) {
+      this.stormLightningTimer += dt;
+      if (this.stormLightningTimer >= 5.5) {
+        this.stormLightningTimer = 0;
+        const target =
+          this.dimension.structures[Math.floor(Math.random() * this.dimension.structures.length)];
+        if (target) {
+          const blockedByShield = now < this.stormShieldExpiresAt;
+          this.spawnLightningStrike(target, blockedByShield);
+        }
+      }
+    }
+
     // Animate floating islands slow harmonic bobbing around their true initial altitude
     if (this.worldData) {
       const time = this.visualElapsed;
@@ -1526,6 +1830,75 @@ export class CraftLoftEngine {
         island.position.y = baseY + Math.sin(time * 0.8 + idx * 2) * 0.8;
       });
     }
+  }
+
+  private spawnLightningStrike(target: PlacedStructure, blockedByShield: boolean) {
+    const boltGroup = new THREE.Group();
+    const strikeColor = blockedByShield ? 0x38bdf8 : 0xe879f9;
+
+    const points: THREE.Vector3[] = [];
+    const segments = 8;
+    const startY = target.y + 30;
+    const endY = target.y + 1.1;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const y = startY + (endY - startY) * t;
+      const jitter = i === 0 || i === segments ? 0 : 1.4;
+      points.push(
+        new THREE.Vector3(
+          target.x + (Math.random() - 0.5) * jitter,
+          y,
+          target.z + (Math.random() - 0.5) * jitter
+        )
+      );
+    }
+
+    const lineGeom = new THREE.BufferGeometry().setFromPoints(points);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: strikeColor,
+      transparent: true,
+      opacity: 1,
+    });
+    const line = new THREE.Line(lineGeom, lineMat);
+    boltGroup.add(line);
+
+    const ringMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.5, 20),
+      new THREE.MeshBasicMaterial({
+        color: strikeColor,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+      })
+    );
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.set(target.x, target.y + 0.15, target.z);
+    boltGroup.add(ringMesh);
+
+    const flashLight = new THREE.PointLight(strikeColor, 6, 18);
+    flashLight.position.set(target.x, target.y + 2.2, target.z);
+    boltGroup.add(flashLight);
+
+    this.lightningGroup.add(boltGroup);
+    this.lightningBolts.push({ group: boltGroup, life: 0, maxLife: 0.55 });
+
+    this.spawnParticleBurst(
+      new THREE.Vector3(target.x, target.y + 1.2, target.z),
+      blockedByShield ? 0x38bdf8 : 0xf43f5e,
+      14
+    );
+    if (blockedByShield) {
+      sound.playWarp();
+    } else {
+      sound.playMiningHit('crystal');
+    }
+
+    const def = getEffectiveBuildingCatalog().find((b) => b.id === target.typeId);
+    this.callbacks.onStructureLightningHit?.(
+      target.id,
+      def?.name || target.typeId,
+      blockedByShield
+    );
   }
 
   private tick() {
@@ -1670,6 +2043,31 @@ export class CraftLoftEngine {
     return this.cameraViewMode;
   }
 
+  public setGlobalStormActive(active: boolean) {
+    if (this.globalStormActive === active) return;
+    this.globalStormActive = active;
+    if (active) {
+      this.stormLightningTimer = 3.2; // quick initial lightning bolt preview
+    }
+    this.weatherLayer.setWeather(
+      active ? 'aetherStorm' : this.dimension.weather,
+      this.dimension.skyTheme
+    );
+  }
+
+  public activateStormShield(durationMs: number) {
+    this.stormShieldExpiresAt = Date.now() + durationMs;
+    sound.playWarp();
+    this.spawnParticleBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x38bdf8, 18);
+  }
+
+  public flashRepairEffect(structures: PlacedStructure[]) {
+    sound.playCraftSuccess();
+    structures.slice(0, 8).forEach((st) => {
+      this.spawnParticleBurst(new THREE.Vector3(st.x, st.y + 1.1, st.z), 0x10b981, 10);
+    });
+  }
+
   public executeQuickAction(
     action:
       | 'mine'
@@ -1678,8 +2076,10 @@ export class CraftLoftEngine {
       | 'pick'
       | 'cycleView'
       | 'upgradeStructure'
+      | 'repairStructure'
       | 'dismantleStructure'
       | 'enterVoidRift'
+      | 'absorbDimensionEcho'
   ) {
     if (action === 'cycleView') {
       this.cycleCameraView();
@@ -1696,12 +2096,24 @@ export class CraftLoftEngine {
       }
     } else if (action === 'upgradeStructure') {
       this.upgradeTargetStructure();
+    } else if (action === 'repairStructure') {
+      const target = this.targetActionStructure || this.hoveredStructure;
+      if (target) {
+        this.flashRepairEffect([target]);
+        this.callbacks.onRepairStructure?.(target.id);
+        this.targetActionStructure = null;
+      }
     } else if (action === 'dismantleStructure') {
       this.dismantleTargetStructure();
     } else if (action === 'enterVoidRift') {
       const riftId = this.targetVoidRiftId || this.hoveredVoidRiftId;
       if (riftId) {
         this.callbacks.onInteractVoidRift?.(riftId);
+      }
+    } else if (action === 'absorbDimensionEcho') {
+      const echoId = this.targetEchoId || this.hoveredEchoId;
+      if (echoId) {
+        this.absorbEchoById(echoId);
       }
     }
   }
@@ -1806,7 +2218,10 @@ export class CraftLoftEngine {
     this.dimension = dim;
     this.avatar.setRole(dim.role);
     this.updateAtmosphereColor();
-    this.weatherLayer.setWeather(dim.weather, dim.skyTheme);
+    this.weatherLayer.setWeather(
+      this.globalStormActive ? 'aetherStorm' : dim.weather,
+      dim.skyTheme
+    );
     this.postProcessing.onGravityChanged(dim.gravity);
 
     if (needsWorldRegen) {
@@ -1833,7 +2248,19 @@ export class CraftLoftEngine {
       this.skyTexture.dispose();
       this.skyTexture = null;
     }
+    while (this.lightningGroup.children.length > 0) {
+      const child = this.lightningGroup.children[0];
+      this.lightningGroup.remove(child);
+      this.disposeObjectTree(child);
+    }
+    this.lightningBolts = [];
+    if (this.stormShieldMesh) {
+      this.stormShieldMesh.geometry.dispose();
+      (this.stormShieldMesh.material as THREE.Material).dispose();
+      this.stormShieldMesh = null;
+    }
     this.clearVoidRifts();
+    this.clearDimensionEchoes();
     this.weatherLayer.dispose();
     this.postProcessing.dispose();
     this.renderer.dispose();
