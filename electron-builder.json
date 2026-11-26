@@ -32,6 +32,7 @@
   },
   "linux": {
     "category": "Game",
+    "maintainer": "HUNRUTECH",
     "target": [
       {
         "target": "AppImage",

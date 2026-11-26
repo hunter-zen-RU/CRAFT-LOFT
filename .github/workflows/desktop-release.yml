@@ -33,31 +33,31 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: 'npm'
+          cache: 'yarn'
+
+      - name: Enable Corepack
+        run: corepack enable
 
       - name: Install project dependencies
-        run: npm ci
+        run: yarn install --frozen-lockfile
 
       - name: Typecheck application
-        run: npm run lint
+        run: yarn lint
 
       - name: Build web bundle with relative paths for Electron
-        run: npx vite build --base=./
-
-      - name: Install Electron & electron-builder
-        run: npm install --no-save electron electron-builder
+        run: yarn vite build --base=./
 
       - name: Package desktop installers (Linux .deb / .AppImage)
         if: matrix.platform == 'linux'
-        run: npx electron-builder --config electron-builder.json --linux AppImage deb --publish never
+        run: yarn electron-builder --config electron-builder.json --linux AppImage deb --publish never
 
       - name: Package desktop installers (Windows .exe)
         if: matrix.platform == 'windows'
-        run: npx electron-builder --config electron-builder.json --win nsis portable --publish never
+        run: yarn electron-builder --config electron-builder.json --win nsis portable --publish never
 
       - name: Package desktop installers (macOS .dmg)
         if: matrix.platform == 'macos'
-        run: npx electron-builder --config electron-builder.json --mac dmg --publish never
+        run: yarn electron-builder --config electron-builder.json --mac dmg --publish never
 
       - name: Upload packaged installers as workflow artifacts
         uses: actions/upload-artifact@v4

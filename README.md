@@ -9,7 +9,7 @@ CRAFT LOFT is an open-world 3D multiverse sandbox and idle realm built with **Re
 ## Prerequisites
 
 - **Node.js** `20.x` or newer
-- **npm** `10.x` or newer
+- **Yarn** `1.22.22`
 
 ---
 
@@ -18,8 +18,8 @@ CRAFT LOFT is an open-world 3D multiverse sandbox and idle realm built with **Re
 Install dependencies and start the Vite development server on port `3000`:
 
 ```bash
-npm install
-npm run dev
+yarn install
+yarn dev
 ```
 
 Open `http://localhost:3000` in a WebGL2-capable browser.
@@ -29,7 +29,7 @@ Open `http://localhost:3000` in a WebGL2-capable browser.
 Run the TypeScript compiler check:
 
 ```bash
-npm run lint
+yarn lint
 ```
 
 ---
@@ -39,20 +39,20 @@ npm run lint
 Build the optimized production bundle into `dist/`:
 
 ```bash
-npm run build
+yarn build
 ```
 
 Preview the production bundle locally:
 
 ```bash
-npm run preview
+yarn preview
 ```
 
 ### Static Hosting Deployment
 
 Because `dist/` is a self-contained static bundle (no required database backend), you can deploy `dist/` directly to any static host such as **GitHub Pages**, **Cloudflare Pages**, **Vercel**, **Netlify**, or **Nginx**:
 
-1. Run `npm run build`.
+1. Run `yarn build`.
 2. Publish the generated `dist/` directory as the site root.
 3. Ensure `/assets/...` static files inside `dist/assets/` are served alongside `index.html`.
 
@@ -64,26 +64,23 @@ Desktop packaging is configured using **Electron** (`electron/main.cjs`) and **e
 
 ### Local Desktop Build
 
-1. Build the frontend using relative asset paths (`./`):
+1. Install dependencies if you have not already, then build the frontend using relative asset paths (`./`):
    ```bash
-   npx vite build --base=./
+   yarn install
+   yarn vite build --base=./
    ```
-2. Install Electron and `electron-builder` (if not already installed):
-   ```bash
-   npm install --no-save electron electron-builder
-   ```
-3. Package for your current OS into `release/`:
+2. Package for your current OS into `release/`:
    - **Linux (`.deb` + `.AppImage`)**:
      ```bash
-     npx electron-builder --config electron-builder.json --linux AppImage deb --publish never
+     yarn electron-builder --config electron-builder.json --linux AppImage deb --publish never
      ```
    - **Windows (`.exe` NSIS installer + portable executable)**:
      ```bash
-     npx electron-builder --config electron-builder.json --win nsis portable --publish never
+     yarn electron-builder --config electron-builder.json --win nsis portable --publish never
      ```
    - **macOS (`.dmg`)**:
      ```bash
-     npx electron-builder --config electron-builder.json --mac dmg --publish never
+     yarn electron-builder --config electron-builder.json --mac dmg --publish never
      ```
 
 ### Automated GitHub Actions Desktop Releases
