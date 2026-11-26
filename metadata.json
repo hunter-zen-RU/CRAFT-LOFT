@@ -1,0 +1,6 @@
+{
+  "name": "CRAFT LOFT",
+  "description": "3D low-poly open world idle sandbox & multiverse playground. Build, craft infinite tools, harvest resources, alter dimension physics, and explore celestial biomes online or offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
